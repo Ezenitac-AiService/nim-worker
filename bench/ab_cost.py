@@ -32,6 +32,7 @@ spec.md describes the requirements and the tests under tests/ currently fail.
 
 Do the GREEN step: make all tests pass with a minimal implementation. Never modify any test file.
 Run the tests with: python3 -m pytest -q
+Never create or modify files through shell redirection or heredocs.
 Then judge whether the implementation needs refactoring. Do NOT refactor; only judge.
 
 Finish with one line of JSON only:
@@ -108,7 +109,7 @@ def audit_stream(events: list[dict]) -> dict:
 
 
 def run_once(kata: str, arm: str, rep: int, out: Path, model: str | None, budget: float,
-             timeout: int, nim_model: str) -> dict:
+             timeout: int, nim_model: str, context_file: Path | None = None) -> dict:
     work = prepare(kata, arm)
     before = digest_tests(work)
     prompt = BASE_PROMPT + (WORKER_RULES if arm in ("worker", "lite") else "")
@@ -123,6 +124,9 @@ def run_once(kata: str, arm: str, rep: int, out: Path, model: str | None, budget
         cmd += ["--disallowedTools", *ARMS[arm]["disallowed"]]
     if model:
         cmd += ["--model", model]
+    if context_file:
+        # 긴 맥락 세션 재현: 큰 배경 자료를 시스템 프롬프트 뒤에 붙인다
+        cmd += ["--append-system-prompt-file", str(context_file)]
     env = dict(os.environ)
     if arm in ("worker", "lite"):
         # 키는 프록시가 붙여 주므로 자리표시값만 둔다(로컬 PC에서는 실제 키 환경변수를 그대로 쓴다)
@@ -165,6 +169,13 @@ def run_once(kata: str, arm: str, rep: int, out: Path, model: str | None, budget
         "nim_model": nim_model if arm in ("worker", "lite") else None,
     }
     record.update(audit_stream(events))
+    # 권한 검사로 거부된 도구 호출 수(헤드리스 측정에서만 생기는 헛도는 턴)
+    record["denied_tool_calls"] = sum(
+        1 for ev in events if ev.get("type") == "user"
+        for b in ev.get("message", {}).get("content", [])
+        if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("is_error")
+        and "can't be checked" in str(b.get("content")))
+    record["context_file"] = context_file.name if context_file else None
     return record
 
 
@@ -178,18 +189,30 @@ def main() -> int:
     p.add_argument("--nim-model", default="poolside/laguna-xs-2.1")
     p.add_argument("--budget", type=float, default=3.0, help="실행 1회의 최대 비용(USD)")
     p.add_argument("--timeout", type=int, default=900)
+    p.add_argument("--context-file", type=Path, help="긴 맥락 재현용 배경 자료 파일")
+    p.add_argument("--warmup", action="store_true",
+                   help="방식마다 cart 준비 실행 1회를 먼저 돌려 캐시를 데운다(rep=0으로 기록, 집계 제외)")
     args = p.parse_args()
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     results = out / "results.jsonl"
+    if args.warmup:
+        for arm in args.arms:
+            print(f"[ab] 준비 실행: {arm}", file=sys.stderr, flush=True)
+            rec = run_once("cart", arm, 0, out, args.model, args.budget, args.timeout, args.nim_model, args.context_file)
+            rec["warmup"] = True
+            with results.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            print(f"[ab]   준비 비용 ${rec['cost_usd']}", file=sys.stderr, flush=True)
     # 방식 순서를 번갈아 돌려 시간대 영향(서버 혼잡 등)이 한쪽에 몰리지 않게 한다
     for rep in range(1, args.reps + 1):
         for kata in args.katas:
             arms = args.arms if rep % 2 else list(reversed(args.arms))
             for arm in arms:
                 print(f"[ab] {kata} / {arm} / rep {rep} 실행 중...", file=sys.stderr, flush=True)
-                rec = run_once(kata, arm, rep, out, args.model, args.budget, args.timeout, args.nim_model)
+                rec = run_once(kata, arm, rep, out, args.model, args.budget, args.timeout, args.nim_model,
+                               args.context_file)
                 with results.open("a", encoding="utf-8") as fh:
                     fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 print(f"[ab]   비용 ${rec['cost_usd']} / 턴 {rec['num_turns']} / {rec['wall_sec']}초 / "
