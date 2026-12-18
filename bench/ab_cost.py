@@ -153,7 +153,7 @@ def run_once(kata: str, arm: str, rep: int, out: Path, model: str | None, budget
         "tests_pass": check.returncode == 0, "tests_summary": check.stdout.strip().splitlines()[-1:],
         "tests_untouched": digest_tests(work) == before,
         "final_answer": (result.get("result") or "")[-300:],
-        "workdir": str(work), "nim_model": nim_model if arm == "worker" else None,
+        "nim_model": nim_model if arm == "worker" else None,
     }
     record.update(audit_stream(events))
     return record

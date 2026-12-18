@@ -6,3 +6,6 @@ venv/
 .env
 .env.*
 .aider*
+
+# 측정 실행 기록(환경 정보 포함)은 공개 저장소에 올리지 않는다
+bench/results/**/*.stream.jsonl
