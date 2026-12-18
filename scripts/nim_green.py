@@ -290,8 +290,25 @@ def protected_files(root: Path, tests: list[str]) -> list[Path]:
     return sorted(found)
 
 
+QUIET = False  # --brief일 때 진행 로그를 끈다
+
+
 def log(msg: str) -> None:
-    print(f"[nim-green] {msg}", file=sys.stderr, flush=True)
+    if not QUIET:
+        print(f"[nim-green] {msg}", file=sys.stderr, flush=True)
+
+
+def brief_output(report: dict, root: Path) -> str:
+    """호출하는 Claude가 한 번에 판단할 수 있도록 결과 요약과 바뀐 파일 내용을 짧게 만든다."""
+    keys = ("status", "attempts", "model", "changed_files", "message")
+    head = {k: report[k] for k in keys if k in report}
+    lines = [json.dumps(head, ensure_ascii=False)]
+    if report.get("status") == "green":
+        for rel in report.get("changed_files", []):
+            lines.append(f"--- {rel}\n{read_text(root / rel)}")
+    elif report.get("last_test_output"):
+        lines.append("--- last test output (tail)\n" + tail(report["last_test_output"], 1500))
+    return "\n".join(lines)
 
 
 def run_green(args: argparse.Namespace) -> tuple[int, dict]:
@@ -411,11 +428,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--api-timeout", type=float, default=180.0, help="API 요청 1회의 제한 시간(초)")
     p.add_argument("--test-timeout", type=int, default=120, help="테스트 실행 1회의 제한 시간(초)")
     p.add_argument("--keep-on-fail", action="store_true", help="실패해도 마지막 구현을 남깁니다(기본은 원래대로 되돌림)")
+    p.add_argument("--brief", action="store_true",
+                   help="짧게 보고: 진행 로그를 끄고, 결과 한 줄과 바뀐 파일 내용만 출력(호출하는 쪽의 토큰 절약)")
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
+    global QUIET
     args = build_parser().parse_args(argv)
+    QUIET = args.brief
     try:
         if args.list_models:
             client = NimClient(model=args.model, rpm=args.rpm, timeout=args.api_timeout, min_interval=args.min_interval)
@@ -434,7 +455,10 @@ def main(argv: list[str] | None = None) -> int:
         elif type(exc).__name__ == "NotFoundError":
             message += " | 모델 ID를 확인하세요: --list-models"
         code, report = 3, {"status": "api_error", "message": message}
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if args.brief:
+        print(brief_output(report, Path(args.root).resolve()))
+    else:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
     return code
 
 

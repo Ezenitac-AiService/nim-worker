@@ -51,7 +51,11 @@ ARMS = {
     "worker": {"allowed": COMMON_TOOLS + ["Skill", "Bash(python3 .claude/skills/nim-green/scripts/nim_green.py *)",
                                           "Bash(python3 \"${CLAUDE_SKILL_DIR}/scripts/nim_green.py\" *)"],
                "disallowed": ["Edit", "Write", "NotebookEdit"], "skill": True},
+    # C안: 같은 워커에 경량 스킬 문서(--brief 출력)만 바꿔 위임 비용을 줄인 버전
+    "lite": {"allowed": COMMON_TOOLS + ["Skill", "Bash(python3 .claude/skills/nim-green/scripts/nim_green.py *)"],
+             "disallowed": ["Edit", "Write", "NotebookEdit"], "skill": "lite"},
 }
+LITE_SKILL = REPO / "bench" / "variants" / "lite" / "SKILL.md"
 
 
 def digest_tests(root: Path) -> str:
@@ -70,9 +74,12 @@ def prepare(kata: str, arm: str) -> Path:
                     ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
     if ARMS[arm]["skill"]:
         dest = work / ".claude" / "skills" / "nim-green"
-        for rel in SKILL_FILES:
+        files = SKILL_FILES if ARMS[arm]["skill"] is True else ["scripts/nim_green.py"]
+        for rel in files:
             (dest / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / rel, dest / rel)
+        if ARMS[arm]["skill"] == "lite":
+            shutil.copy2(LITE_SKILL, dest / "SKILL.md")
     return work
 
 
@@ -93,7 +100,9 @@ def audit_stream(events: list[dict]) -> dict:
                 cmd = block.get("input", {}).get("command", "")
                 if "nim_green.py" in cmd:
                     worker_calls += 1
-                if any(tok in cmd for tok in (">", "tee ", "sed -i", "cat <<")) and "src/" in cmd:
+                # 2>&1 같은 출력 합치기는 파일 쓰기가 아니므로 지우고 검사한다
+                plain = cmd.replace("2>&1", "").replace(">/dev/null", "")
+                if any(tok in plain for tok in (">", "tee ", "sed -i", "cat <<")) and "src/" in plain:
                     suspicious.append(cmd[:200])
     return {"tool_counts": tools, "worker_calls": worker_calls, "suspicious_writes": suspicious}
 
@@ -102,11 +111,11 @@ def run_once(kata: str, arm: str, rep: int, out: Path, model: str | None, budget
              timeout: int, nim_model: str) -> dict:
     work = prepare(kata, arm)
     before = digest_tests(work)
-    prompt = BASE_PROMPT + (WORKER_RULES if arm == "worker" else "")
+    prompt = BASE_PROMPT + (WORKER_RULES if arm in ("worker", "lite") else "")
     cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose",
            "--no-session-persistence", "--max-budget-usd", str(budget),
            "--allowedTools", *ARMS[arm]["allowed"]]
-    if arm == "worker":
+    if arm in ("worker", "lite"):
         # 스킬 문서대로 절대 경로로 부르는 경우도 허용한다
         cmd += [f"Bash(python3 {work}/.claude/skills/nim-green/scripts/nim_green.py *)",
                 f"Bash(python3 \"{work}/.claude/skills/nim-green/scripts/nim_green.py\" *)"]
@@ -115,7 +124,7 @@ def run_once(kata: str, arm: str, rep: int, out: Path, model: str | None, budget
     if model:
         cmd += ["--model", model]
     env = dict(os.environ)
-    if arm == "worker":
+    if arm in ("worker", "lite"):
         # 키는 프록시가 붙여 주므로 자리표시값만 둔다(로컬 PC에서는 실제 키 환경변수를 그대로 쓴다)
         env.setdefault("NVIDIA_API_KEY", "proxy-injected")
         env["NIM_MODEL"] = nim_model
@@ -153,7 +162,7 @@ def run_once(kata: str, arm: str, rep: int, out: Path, model: str | None, budget
         "tests_pass": check.returncode == 0, "tests_summary": check.stdout.strip().splitlines()[-1:],
         "tests_untouched": digest_tests(work) == before,
         "final_answer": (result.get("result") or "")[-300:],
-        "nim_model": nim_model if arm == "worker" else None,
+        "nim_model": nim_model if arm in ("worker", "lite") else None,
     }
     record.update(audit_stream(events))
     return record

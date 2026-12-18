@@ -1,5 +1,6 @@
 """nim_green.py의 안전 규칙(순수 함수)을 검사한다. API는 호출하지 않는다."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -86,3 +87,14 @@ def test_not_red_stops_before_api(tmp_path, monkeypatch):
 ])
 def test_call_interval_never_below_two_seconds(rpm, min_interval, expected):
     assert ng.call_interval(rpm, min_interval) == expected
+
+
+def test_brief_output_includes_changed_file_content(tmp_path):
+    # 성공 시 결과 한 줄 + 바뀐 파일 내용만 담아, 호출하는 쪽이 파일을 다시 열 필요가 없게 한다
+    (tmp_path / "impl.py").write_text("x = 1\n")
+    out = ng.brief_output({"status": "green", "attempts": 1, "model": "m", "changed_files": ["impl.py"],
+                           "last_test_output": "9 passed", "usage": {"calls": 1}}, tmp_path)
+    first, rest = out.split("\n", 1)
+    assert json.loads(first) == {"status": "green", "attempts": 1, "model": "m", "changed_files": ["impl.py"]}
+    assert "--- impl.py\nx = 1" in rest
+    assert "9 passed" not in out
