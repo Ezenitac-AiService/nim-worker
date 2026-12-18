@@ -392,9 +392,18 @@ NVIDIA 약관 원문(사이트 접근 불가), Haiku 5.5 가격의 공식 페이
 | `tests/test_safety.py` | 안전 규칙 단위 테스트 28개 통과 |
 | `examples/cart-kata/` | 연습 문제(명세, 테스트 9개). `src/cart.py`는 kimi가 GREEN으로 작성한 것 |
 | `bench/` | 측정 도구(`ab_cost.py`, `make_context.py`), RED 상태 연습 문제 3개(cart 9, library 15, grades 20 테스트), 경량 스킬 변형, 결과(`results/pilot`, `full`, `longctx`). 스트림 로그는 공개 저장소에서 제외 |
+| `bench/reference/` | 연습 문제 정답 구현(오탐 측정용). 측정 세션에는 보이지 않음 |
+| `bench/cheat-samples/` | 속임수 견본 모음. 1번은 기존 판정 설계를 통과한 우회 견본(7-5절 검증 1) |
 | `SKILL.md`, `reference.md` | 초안. 확정 설계와 어긋남(P1-8) |
 | LICENSE | 없음(7-5절 L2) |
 | 운영 메모 | 이 클라우드 환경(Default)에 24시간 한정 NIM 키가 저장되어 있다. 만료 후 환경 설정에서 지운다 |
+
+### 재개 체크리스트 (며칠 뒤 이어서 할 때)
+1. NIM 키: 24시간 키는 만료되었을 것이다. 새 키를 발급해 클라우드 환경의 네트워크 비밀(호스트 `integrate.api.nvidia.com`)로 다시 저장한다. 채팅에 붙여 넣지 않는다. 만료된 키는 환경 설정에서 지운다
+2. 다른 프로젝트가 NIM을 쓰는 중인지 확인한다(분당 40회 한도를 계정 전체가 공유한다고 추정)
+3. 7-5절 P0부터 진행한다: 판정 장치 재설계, 스텁 규칙, ③ / ④-NIM / ④-Haiku 비교 측정, NVIDIA Trial 약관 원문 확인
+4. 사용자 결정 대기: LICENSE 종류
+5. 측정 도구 준비: `claude` CLI, Python 3.12+와 pytest. aider는 다시 설치해야 한다(uv + Python 3.12)
 
 ## 9. 참고 자료
 - Claude Code Skills: https://code.claude.com/docs/en/skills
